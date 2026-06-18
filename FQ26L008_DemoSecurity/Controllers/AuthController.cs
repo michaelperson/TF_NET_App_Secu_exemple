@@ -30,6 +30,7 @@ namespace FQ26L008_DemoSecurity.Controllers
         {
             if(!ModelState.IsValid)
             {
+                _logger.LogCritical("Le modèle n'est pas valide c'est une cata");
                 return new BadRequestObjectResult(ModelState);
             }
 
@@ -37,7 +38,10 @@ namespace FQ26L008_DemoSecurity.Controllers
             CqsResult result = _dispatcher.Dispatch(new RegisterCommand(dto.Nom, dto.Prenom, dto.Email, dto.Passwd.Hash()));
 
             if (result.IsFailure)
+            {
+                _logger.LogWarning("Zorro");
                 return BadRequest(new { Message = result.ErrorMessage });
+            }
 
             return NoContent();
         }

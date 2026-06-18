@@ -19,14 +19,15 @@ namespace FQ26L008_DemoSecurity.Controllers
 
 
         [HttpGet]
-        [Authorize(Roles ="Guest, Admin")]
+        [Authorize(Roles ="Guest, Admin", Policy = "RequireAppKey")]
+
         public IActionResult Get()
         {             
             return Ok(new { Message = "Ça marche!" });
         }
 
         [HttpGet("{email}")]
-        [Authorize]
+        [Authorize(Policy ="HasRolePolicy")]
         public IActionResult GetProfile(string email)
         {
             if(email!= User.Claims.FirstOrDefault(c=>c.Type== ClaimTypes.Email)?.Value)

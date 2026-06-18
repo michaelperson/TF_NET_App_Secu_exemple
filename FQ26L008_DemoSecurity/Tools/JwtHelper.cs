@@ -19,7 +19,8 @@ namespace FQ26L008_DemoSecurity.Tools
             var claims = new[]
             {
                 new Claim(ClaimTypes.Email, email ),
-                new Claim(ClaimTypes.Role, role), 
+                new Claim(ClaimTypes.Role, role),
+                new Claim("AppKey", "5184d8e4d6qd8z4d38ez4dez4d3z4d"),
                 new Claim(JwtRegisteredClaimNames.Sub, $"user{email}"),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
             };

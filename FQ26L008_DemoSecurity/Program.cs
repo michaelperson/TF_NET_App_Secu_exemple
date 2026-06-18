@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Data.SqlClient;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
+using Serilog;
+using Serilog.Sinks.SystemConsole.Themes;
 using System.Data.Common;
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -14,32 +16,6 @@ using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
-//Récupérer les informatiosn du jwt (config) à partir 
-// du secret, du vault, ...
-builder.Services.Configure<JwtSettings>(
-    builder.Configuration.GetSection(JwtSettings.SectionName)
-    );
-
-//installer le nuget Microsoft.AspNetCore.Authentication.JwtBearer
-//Ajouter l'authentification JWt
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(
-       o => o.TokenValidationParameters = new TokenValidationParameters
-       {
-           ValidateIssuer = true,
-           ValidIssuer = builder.Configuration["Jwt:Issuer"],
-           ValidateAudience = true,
-           ValidAudience = builder.Configuration["Jwt:Audience"],
-           ValidateIssuerSigningKey = true,
-           IssuerSigningKey = new SymmetricSecurityKey(
-               Encoding.UTF8.GetBytes(builder.Configuration["Jwt:SecretKey"]??throw new Exception("Configuration Error"))
-               ),
-
-           ValidateLifetime = true,
-
-       }
-    );
-
 
 
 
@@ -69,6 +45,89 @@ builder.Services.AddOpenApi(options =>
     options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
 });
 
+/**************************************
+ * 
+ *        JWT
+ * ************************************/
+//Récupérer les informatiosn du jwt (config) à partir 
+// du secret, du vault, ...
+builder.Services.Configure<JwtSettings>(
+    builder.Configuration.GetSection(JwtSettings.SectionName)
+    );
+
+//installer le nuget Microsoft.AspNetCore.Authentication.JwtBearer
+//Ajouter l'authentification JWt
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(
+       o => o.TokenValidationParameters = new TokenValidationParameters
+       {
+           ValidateIssuer = true,
+           ValidIssuer = builder.Configuration["Jwt:Issuer"],
+           ValidateAudience = true,
+           ValidAudience = builder.Configuration["Jwt:Audience"],
+           ValidateIssuerSigningKey = true,
+           IssuerSigningKey = new SymmetricSecurityKey(
+               Encoding.UTF8.GetBytes(builder.Configuration["Jwt:SecretKey"] ?? throw new Exception("Configuration Error"))
+               ),
+
+           ValidateLifetime = true,
+
+       }
+    );
+
+/**********************************************
+ * *******************************************/
+
+/***************************
+ *  Config des authorization
+ *  *************************/
+builder.Services.AddAuthorization(
+    o =>
+        {
+            o.AddPolicy("HasRolePolicy", p => p.RequireRole("Guest", "Admin"));
+            o.AddPolicy("RequireAppKey", p => p.RequireClaim("AppKey"));
+        }
+    
+    );
+
+/****************
+ *   LOGING     *
+ **************/
+// Nuget Serilog
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information() //minimum global
+    .MinimumLevel.Override("Microsoft", Serilog.Events.LogEventLevel.Error)
+    .MinimumLevel.Override("System", Serilog.Events.LogEventLevel.Error)
+    //Enrichissement
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("Application", builder.Environment.ApplicationName)
+    .Enrich.WithProperty("AppEnv", builder.Environment.EnvironmentName)
+    //Sinks - Destinations (Nuget Serilog.Sinks.File)
+    .WriteTo.File(
+      path: @"logs\application.log",
+      outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}[{Level:u3}] - {Message:lj}{NewLine}{Exception}",
+      rollingInterval: RollingInterval.Day,
+      retainedFileCountLimit: 10,
+      rollOnFileSizeLimit: true,
+      fileSizeLimitBytes: 40 * 1024 * 1024,
+      restrictedToMinimumLevel: Serilog.Events.LogEventLevel.Information
+    )
+    .WriteTo.File(
+      path: @"logs\Fatal-application.log",
+      outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz}[{Level:u3}] - {Message:lj}{NewLine}{Exception}",
+      rollingInterval: RollingInterval.Day,
+      retainedFileCountLimit: 10,
+      rollOnFileSizeLimit: true,
+      fileSizeLimitBytes: 40 * 1024 * 1024,
+      restrictedToMinimumLevel: Serilog.Events.LogEventLevel.Fatal
+    )
+    .WriteTo.Console(theme: AnsiConsoleTheme.Code)
+    .CreateLogger();
+//Remplacer le logger microsoft par mon serilog (Nuget : SeriLog.AspNetCore)
+builder.Host.UseSerilog();
+
+/**********************************************
+ * *******************************************/
 
 builder.Services.AddHandlersFromAssembly(typeof(Program).Assembly);
 builder.Services.AddDispatcher();
@@ -100,5 +159,5 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-
+Log.Information("Lancement de l'application");
 app.Run();
