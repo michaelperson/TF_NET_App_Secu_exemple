@@ -1,0 +1,6 @@
+@FQ26L008_DemoSecurity_HostAddress = http://localhost:5018
+
+GET {{FQ26L008_DemoSecurity_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

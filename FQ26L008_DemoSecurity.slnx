@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="FQ26L008_DemoSecurity/FQ26L008_DemoSecurity.csproj" />
+  <Project Path="SampleDb/SampleDb.sqlproj" Id="0d54765f-74b8-47fd-933c-ab79994a9639">
+    <Build />
+    <Deploy />
+  </Project>
+</Solution>
