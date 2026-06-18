@@ -9,12 +9,13 @@ qui sert de support de cours pour illustrer, de bout en bout, comment on sécuri
 API web moderne :
 
 - 🔑 **Authentification** par **JWT** (JSON Web Token)
-- 🛡️ **Autorisation** par **rôles** (`[Authorize(Roles = ...)]`)
+- 🛡️ **Autorisation** par **rôles** — un seul ou plusieurs (`[Authorize(Roles = ...)]`)
 - 🤫 **Gestion des secrets** avec les **User Secrets** (jamais de mot de passe dans le code !)
 - 🧂 **Hachage de mot de passe** (côté client *et* côté base, avec sel)
+- ✅ **Validation des entrées** par DataAnnotations, dont une **validation personnalisée** d'e-mail
 - 🗄️ Accès aux données via **procédures stockées** SQL Server
 - 🧩 Séparation **Command / Query (CQS)**
-- 📖 Documentation interactive de l'API avec **Scalar** + **OpenAPI**
+- 📖 Documentation interactive de l'API avec **Scalar** + **OpenAPI** (avec filtrage par *tag*)
 
 ---
 
@@ -68,6 +69,9 @@ FQ26L008_DemoSecurity/
 ├── Dto/                           # Objets reçus du client (+ validation)
 │   ├── RegisterDto.cs
 │   └── LoginDto.cs
+├── Validation/                    # Validation d'entrées personnalisée (DataAnnotations)
+│   ├── EmailAttribute.cs             # Attribut [Email] dédié (hérite de ValidationAttribute)
+│   └── EmailValidator.cs             # Méthode statique pour [CustomValidation(...)]
 ├── Domains/
 │   ├── Commands/RegisterCommand.cs   # Écriture (CQS = Command)
 │   ├── Queries/LoginQuery.cs         # Lecture  (CQS = Query)
@@ -259,6 +263,59 @@ plus un *claim* de rôle correspondant. L'action `GetProfile` va plus loin : ell
 l'email demandé avec le claim email du token pour empêcher un utilisateur de lire le
 profil d'un autre.
 
+**Un ou plusieurs rôles** — deux sémantiques à connaître :
+
+```csharp
+// OU logique : Guest OU Admin suffit
+[Authorize(Roles = "Guest,Admin")]
+
+// ET logique : on empile les attributs -> Admin ET SuperUser requis
+[Authorize(Roles = "Admin")]
+[Authorize(Roles = "SuperUser")]
+```
+
+> 🎓 **Note du formateur** : pour aller au-delà des rôles (qui deviennent vite rigides),
+> la pratique recommandée est l'autorisation **par policy** : `[Authorize(Policy = "...")]`
+> avec des règles définies dans `Program.cs`. C'est l'étape suivante naturelle du cours.
+> ⚠️ Attention : pour que ces filtres fonctionnent, le rôle doit être émis dans le **bon
+> claim** (`ClaimTypes.Role`) — voir le point #6 de la section *Failles*.
+
+### 7. Validation des entrées — DataAnnotations (`Validation/`)
+
+Avant d'atteindre la logique métier, les DTO sont validés par les **DataAnnotations**
+(`[Required]`, `[EmailAddress]`, `[StringLength]`…). Le projet illustre **deux façons**
+d'écrire une validation *personnalisée* d'e-mail :
+
+- **`EmailAttribute.cs`** — un attribut dédié qui hérite de `ValidationAttribute` et
+  redéfinit `IsValid`. Réutilisable et lisible : `[Email] public string Email { get; set; }`.
+- **`EmailValidator.cs`** — une **méthode statique** branchée via l'attribut intégré
+  `[CustomValidation(typeof(EmailValidator), nameof(EmailValidator.ValidateEmail))]`.
+
+> 🎓 **Note du formateur** : les deux approches sont volontairement présentées côte à
+> côte. `[CustomValidation]` est rapide pour une règle ponctuelle ; l'attribut dédié
+> `[Email]` est réutilisable sur plusieurs DTO. Dans les deux cas, on renvoie
+> `ValidationResult.Success` quand la valeur est vide : c'est `[Required]` qui gère
+> l'obligation. **Une responsabilité par validateur.** Et rappel : valider un e-mail à
+> 100 % par regex est illusoire — en production, on confirme par un e-mail d'activation.
+
+### 8. Document OpenAPI : filtrer par *tag* (`BearerSecuritySchemeTransformer.cs`)
+
+Le transformer parcourt les opérations du document OpenAPI pour appliquer l'exigence
+**Bearer**. On peut vouloir l'appliquer **sauf** aux opérations publiques (tag `Auth`,
+c'est-à-dire `/login` et `/register`). La comparaison doit se faire sur le **nom** du tag,
+jamais sur une nouvelle instance (égalité par référence !) :
+
+```csharp
+.Where(o => o.Value.Tags is null
+         || !o.Value.Tags.Any(t => t.Name == "Auth"))   // ✅ compare le Name
+```
+
+> 🎓 **Note du formateur** : `Tags.Contains(new OpenApiTagReference("Auth"))` ne marche
+> **pas** : `Contains` utilise l'égalité par référence et la nouvelle instance n'est jamais
+> égale à celle du document. C'est le piège « valeur vs référence ». Note aussi le garde
+> `Tags is null` : certaines opérations n'ont pas de tag, et `null.Any()` lèverait une
+> exception.
+
 ### 3. Hachage du mot de passe (`StringExtensions.cs` + `CSF_HashPasswd.sql`)
 
 Le mot de passe est haché **deux fois** :
@@ -336,9 +393,21 @@ Le mot de passe de `SampleDbLogin` est écrit en clair dans un script versionné
 pour une **démo jetable**, mais en vrai ce secret devrait venir d'un coffre / paramètre
 de déploiement.
 
+### 🔴 6. Rôle émis dans le mauvais claim (`JwtHelper.cs`)
+
+```csharp
+new Claim(ClaimTypes.Name, role),    // ❌ le rôle est mis dans "Name"
+```
+
+`[Authorize(Roles = ...)]` lit le claim **`ClaimTypes.Role`**, pas `Name`. Conséquence :
+`[Authorize(Roles = "Guest, Admin")]` sur `/Test` renvoie un **403** même avec un token
+valide. **À corriger** : `new Claim(ClaimTypes.Role, role)`. C'est le piège classique
+du mapping de claims — à observer en direct sur [jwt.io](https://jwt.io/).
+
 > 🎓 **Note du formateur** : exercice proposé — corrige le point #1 (injection SQL) en
-> transformant `ProfileQuery` en procédure stockée paramétrée, puis le point #2 (validation
-> de la clé au démarrage). Ce sont les deux corrections à plus fort impact.
+> transformant `ProfileQuery` en procédure stockée paramétrée, le point #2 (validation
+> de la clé au démarrage) et le point #6 (claim de rôle). Ce sont les corrections à plus
+> fort impact, et le #6 explique pourquoi l'endpoint protégé peut sembler « cassé ».
 
 ---
 
@@ -356,6 +425,11 @@ de déploiement.
 - [Introduction à l'autorisation dans ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/introduction?view=aspnetcore-10.0)
 - [Décoder/inspecter un JWT — jwt.io](https://jwt.io/)
 - [RFC 7519 — JSON Web Token](https://datatracker.ietf.org/doc/html/rfc7519)
+
+### Validation des entrées
+- [Validation de modèle dans ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/mvc/models/validation?view=aspnetcore-10.0)
+- [ValidationAttribute — référence API](https://learn.microsoft.com/en-us/dotnet/api/system.componentmodel.dataannotations.validationattribute)
+- [CustomValidationAttribute — référence API](https://learn.microsoft.com/en-us/dotnet/api/system.componentmodel.dataannotations.customvalidationattribute)
 
 ### Hachage de mots de passe & bonnes pratiques
 - [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)

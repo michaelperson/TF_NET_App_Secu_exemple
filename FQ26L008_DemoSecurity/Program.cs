@@ -1,12 +1,15 @@
 using BStorm.Tools.CommandQuerySeparation.Dispatching;
 using FQ26L008_DemoSecurity.Domains.Entities;
 using FQ26L008_DemoSecurity.Domains.Security;
+using FQ26L008_DemoSecurity.Tools;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Data.SqlClient;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
 using System.Data.Common;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Security.Cryptography.Xml;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -29,7 +32,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
            ValidAudience = builder.Configuration["Jwt:Audience"],
            ValidateIssuerSigningKey = true,
            IssuerSigningKey = new SymmetricSecurityKey(
-               Encoding.UTF8.GetBytes(builder.Configuration["Jwt:SecretKey"])
+               Encoding.UTF8.GetBytes(builder.Configuration["Jwt:SecretKey"]??throw new Exception("Configuration Error"))
                ),
 
            ValidateLifetime = true,
@@ -57,7 +60,16 @@ string connectionStringPattern = config.GetConnectionString("Default")!;
 builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddScoped<DbConnection>(sp => new SqlConnection(dbConfig.ConnectionString));
-builder.Services.AddOpenApi();
+
+//builder.Services.AddOpenApi();
+// OpenAPI intégré.NET 10(document JSON).Le transformer déclare le schéma Bearer
+// pour que Scalar propose un champ "Bearer Token" et applique le JWT aux appels.
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
+});
+
+
 builder.Services.AddHandlersFromAssembly(typeof(Program).Assembly);
 builder.Services.AddDispatcher();
 
@@ -67,7 +79,19 @@ var app = builder.Build();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
-    app.MapScalarApiReference();
+    //app.MapScalarApiReference();
+    // UI Scalar sur /scalar/v1 — "Bearer" présélectionné : collez le JWT dans
+    // le panneau Authentication et toutes les requêtes partent avec l'en-tête
+    // Authorization: Bearer <token>.
+    app.MapScalarApiReference(options =>
+    {
+        options.AddPreferredSecuritySchemes("Bearer");
+
+        // Optionnel (DEV UNIQUEMENT) : préremplir un token pour gagner du temps en
+        // atelier. Ne JAMAIS committer un vrai token.
+        // options.AddHttpAuthentication("Bearer", auth => auth.Token = "eyJ...");
+    });
+
 }
 
 app.UseHttpsRedirection();

@@ -21,11 +21,19 @@ namespace FQ26L008_DemoSecurity.Controllers
     {
         private readonly IDispatcher _dispatcher = dispatcher;
         private readonly ILogger _logger = logger;
-        private readonly  JwtSettings _jwtOption = jwtOption.Value;
+        //private readonly  JwtSettings _jwtOption = jwtOption.Value;
+        private readonly IOptions<JwtSettings> _jwtOption = jwtOption;
+        
 
         [HttpPost("register")]
         public IActionResult Register(RegisterDto dto)
         {
+            if(!ModelState.IsValid)
+            {
+                return new BadRequestObjectResult(ModelState);
+            }
+
+
             CqsResult result = _dispatcher.Dispatch(new RegisterCommand(dto.Nom, dto.Prenom, dto.Email, dto.Passwd.Hash()));
 
             if (result.IsFailure)
@@ -44,31 +52,7 @@ namespace FQ26L008_DemoSecurity.Controllers
             if (result.IsFailure)
                 return BadRequest(new { Message = result.ErrorMessage });
 
-            //Générer mon token l'associer au user avant de l'envoyer
-            //1- récupérer ma secretkeys
-            SymmetricSecurityKey IssuerSigningKey = new SymmetricSecurityKey(
-               Encoding.UTF8.GetBytes(_jwtOption.SecretKey)
-               );
-            SigningCredentials Scredent = new SigningCredentials(IssuerSigningKey, SecurityAlgorithms.HmacSha256);
-
-            var claims = new[]
-            {
-                new Claim("Goût","Violette"),
-                new Claim("Role","Guest"),
-                new Claim(ClaimTypes.Role,"Guest"),
-                new Claim(JwtRegisteredClaimNames.Name,"Emma")
-            };
-
-            //Génération
-            JwtSecurityToken token = new JwtSecurityToken
-               (issuer: _jwtOption.Issuer,
-                audience: _jwtOption.Audience,
-                claims: claims,
-                expires: DateTime.Now.AddMinutes(15),
-                signingCredentials: Scredent);
-               
-            //transformation du token object en un string 
-            result.Content.Token = new JwtSecurityTokenHandler().WriteToken(token);
+            result.Content.Token = new Tools.JwtHelper(_jwtOption).GenerateJwtToken(dto.Email,"Guest");
             return Ok(result.Content);
         }
     }
