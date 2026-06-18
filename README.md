@@ -9,10 +9,11 @@ qui sert de support de cours pour illustrer, de bout en bout, comment on sécuri
 API web moderne :
 
 - 🔑 **Authentification** par **JWT** (JSON Web Token)
-- 🛡️ **Autorisation** par **rôles** — un seul ou plusieurs (`[Authorize(Roles = ...)]`)
+- 🛡️ **Autorisation** par **rôles** *et* par **policies** (`[Authorize(Roles = ...)]`, `[Authorize(Policy = ...)]`)
 - 🤫 **Gestion des secrets** avec les **User Secrets** (jamais de mot de passe dans le code !)
 - 🧂 **Hachage de mot de passe** (côté client *et* côté base, avec sel)
 - ✅ **Validation des entrées** par DataAnnotations, dont une **validation personnalisée** d'e-mail
+- 📝 **Journalisation structurée** avec **Serilog** (fichiers glissants + console)
 - 🗄️ Accès aux données via **procédures stockées** SQL Server
 - 🧩 Séparation **Command / Query (CQS)**
 - 📖 Documentation interactive de l'API avec **Scalar** + **OpenAPI** (avec filtrage par *tag*)
@@ -80,9 +81,12 @@ FQ26L008_DemoSecurity/
 │   ├── Security/JwtSettings.cs       # Mappe la section "Jwt" de la config
 │   └── Mappers/Mappers.cs            # IDataRecord -> Utilisateur
 ├── Tools/
-│   ├── JwtHelper.cs                  # Génère le token signé
+│   ├── JwtHelper.cs                  # Génère le token signé (claims Role, AppKey, ...)
 │   ├── StringExtensions.cs           # Hash() du mot de passe côté client
 │   └── BearerSecuritySchemeTransformer.cs  # Ajoute "Bearer" dans Scalar
+├── logs/                          # Fichiers de log Serilog (générés à l'exécution)
+│   ├── application.log               # niveau Information et +
+│   └── Fatal-application.log         # niveau Fatal uniquement
 └── appsettings.json               # Configuration NON sensible (gabarit vide)
 
 SampleDb/                          # Projet base de données (SQL Server)
@@ -274,11 +278,36 @@ profil d'un autre.
 [Authorize(Roles = "SuperUser")]
 ```
 
-> 🎓 **Note du formateur** : pour aller au-delà des rôles (qui deviennent vite rigides),
-> la pratique recommandée est l'autorisation **par policy** : `[Authorize(Policy = "...")]`
-> avec des règles définies dans `Program.cs`. C'est l'étape suivante naturelle du cours.
-> ⚠️ Attention : pour que ces filtres fonctionnent, le rôle doit être émis dans le **bon
-> claim** (`ClaimTypes.Role`) — voir le point #6 de la section *Failles*.
+> 🎓 **Note du formateur** : pour que ces filtres fonctionnent, le rôle doit être émis
+> dans le **bon claim** (`ClaimTypes.Role`) — c'est bien le cas dans `JwtHelper.cs`.
+
+### 2 bis. Autorisation par *policies* (`Program.cs` + `TestController.cs`)
+
+Au-delà des rôles, on déclare des **policies** nommées dans `Program.cs` :
+
+```csharp
+builder.Services.AddAuthorization(o =>
+{
+    o.AddPolicy("HasRolePolicy", p => p.RequireRole("Guest", "Admin"));
+    o.AddPolicy("RequireAppKey", p => p.RequireClaim("AppKey"));
+});
+```
+
+Puis on les applique sur les actions de `TestController` :
+
+```csharp
+[Authorize(Roles = "Guest, Admin", Policy = "RequireAppKey")]  // rôle ET claim AppKey
+public IActionResult Get() => ...
+
+[Authorize(Policy = "HasRolePolicy")]                          // policy seule
+public IActionResult GetProfile(string email) => ...
+```
+
+> 🎓 **Note du formateur** : combiner `Roles` **et** `Policy` sur le même `[Authorize]`
+> impose les **deux** conditions (ET logique). Ici `Get()` exige un rôle Guest/Admin **et**
+> la présence du claim `AppKey` — émis dans `JwtHelper.cs`. Les policies sont préférables
+> aux rôles dès que la règle se complexifie : elles sont **centralisées**, **nommées**,
+> **testables** et réutilisables. C'est l'évolution naturelle de l'autorisation par rôles.
 
 ### 7. Validation des entrées — DataAnnotations (`Validation/`)
 
@@ -315,6 +344,39 @@ jamais sur une nouvelle instance (égalité par référence !) :
 > égale à celle du document. C'est le piège « valeur vs référence ». Note aussi le garde
 > `Tags is null` : certaines opérations n'ont pas de tag, et `null.Any()` lèverait une
 > exception.
+
+### 9. Journalisation structurée avec Serilog (`Program.cs`)
+
+Le logger par défaut d'ASP.NET Core est remplacé par **Serilog** (`builder.Host.UseSerilog()`).
+La configuration définit des **niveaux minimums** (Information global, Error pour les
+namespaces `Microsoft`/`System` afin de réduire le bruit), des **enrichissements**
+(`Application`, `AppEnv`) et plusieurs **sinks** (destinations) :
+
+- `logs/application.log` — tout à partir de `Information`, fichier **glissant par jour**
+  (`RollingInterval.Day`), 10 fichiers conservés, 40 Mo max.
+- `logs/Fatal-application.log` — uniquement les événements `Fatal`, pour isoler les
+  incidents critiques.
+- **Console** avec un thème colorisé (`AnsiConsoleTheme.Code`), pratique en dev.
+
+Côté contrôleurs, on logue avec les bons niveaux : `LogInformation` (login),
+`LogWarning` (échec métier), `LogCritical` (modèle invalide), et `Log.Information(...)`
+au démarrage de l'application.
+
+```csharp
+// AuthController.Register — on valide d'abord le modèle, puis on logue
+if (!ModelState.IsValid)
+{
+    _logger.LogCritical("Le modèle n'est pas valide c'est une cata");
+    return new BadRequestObjectResult(ModelState);
+}
+```
+
+> 🎓 **Note du formateur** : le « logging structuré » n'écrit pas qu'une phrase — il
+> attache des **propriétés** (Application, environnement, niveau, timestamp) exploitables
+> ensuite par un agrégateur (Seq, Elastic, Application Insights…). Deux réflexes pro :
+> choisir le **bon niveau** (un échec de login attendu est un `Warning`, pas un `Error`),
+> et **ne jamais loguer de secret** — mot de passe, token, hash complet. Le `logs/` doit
+> être dans le `.gitignore` (les logs ne se versionnent pas).
 
 ### 3. Hachage du mot de passe (`StringExtensions.cs` + `CSF_HashPasswd.sql`)
 
@@ -366,12 +428,19 @@ paramétrée** ou une procédure stockée (comme `CSP_Login`), jamais d'interpol
 chaîne. C'est l'illustration parfaite de la différence entre le « bon » chemin
 (`LoginQuery` via procédure stockée) et le « mauvais » (`ProfileQuery`).
 
-### 🟠 2. Absence de vérification `null` sur `SecretKey`
+### ✅ 2. Vérification `null` sur `SecretKey` — *corrigé*
 
-Dans `Program.cs`, `Encoding.UTF8.GetBytes(builder.Configuration["Jwt:SecretKey"])`
-plantera (`NullReferenceException`) si le secret n'est pas configuré. **À améliorer** :
-valider la présence et la longueur de la clé au démarrage (*fail fast*) — une clé HMAC
-SHA-256 devrait faire **au moins 32 octets**.
+Le code applique maintenant un *fail fast* :
+
+```csharp
+Encoding.UTF8.GetBytes(builder.Configuration["Jwt:SecretKey"]
+    ?? throw new Exception("Configuration Error"))
+```
+
+L'application refuse de démarrer si le secret manque, au lieu de planter à la première
+requête. **Pour aller plus loin** : lever une exception plus explicite
+(`InvalidOperationException` avec un message clair) et vérifier aussi la **longueur**
+de la clé (≥ 32 octets pour HMAC SHA-256).
 
 ### 🟠 3. `Trust Server Certificate=True`
 
@@ -393,21 +462,24 @@ Le mot de passe de `SampleDbLogin` est écrit en clair dans un script versionné
 pour une **démo jetable**, mais en vrai ce secret devrait venir d'un coffre / paramètre
 de déploiement.
 
-### 🔴 6. Rôle émis dans le mauvais claim (`JwtHelper.cs`)
+### ✅ 6. Rôle émis dans le bon claim — *corrigé*
+
+`JwtHelper.cs` émet désormais le rôle dans `ClaimTypes.Role` (et non plus `ClaimTypes.Name`) :
 
 ```csharp
-new Claim(ClaimTypes.Name, role),    // ❌ le rôle est mis dans "Name"
+new Claim(ClaimTypes.Role, role),                 // ✅ lu par [Authorize(Roles=...)]
+new Claim("AppKey", "5184d8e4d6qd8z4d38ez4dez4d3z4d"),  // ✅ requis par RequireAppKey
 ```
 
-`[Authorize(Roles = ...)]` lit le claim **`ClaimTypes.Role`**, pas `Name`. Conséquence :
-`[Authorize(Roles = "Guest, Admin")]` sur `/Test` renvoie un **403** même avec un token
-valide. **À corriger** : `new Claim(ClaimTypes.Role, role)`. C'est le piège classique
-du mapping de claims — à observer en direct sur [jwt.io](https://jwt.io/).
+`[Authorize(Roles = ...)]` et `RequireRole(...)` lisent bien `ClaimTypes.Role` : l'endpoint
+`/Test` n'est plus en 403 « fantôme ». ⚠️ **Nouveau point d'attention** : la valeur du
+claim `AppKey` est **codée en dur** dans `JwtHelper.cs`. Pour une démo c'est acceptable,
+mais une vraie clé d'application devrait venir de la configuration / d'un coffre, jamais
+du code source. À observer en direct sur [jwt.io](https://jwt.io/).
 
-> 🎓 **Note du formateur** : exercice proposé — corrige le point #1 (injection SQL) en
-> transformant `ProfileQuery` en procédure stockée paramétrée, le point #2 (validation
-> de la clé au démarrage) et le point #6 (claim de rôle). Ce sont les corrections à plus
-> fort impact, et le #6 explique pourquoi l'endpoint protégé peut sembler « cassé ».
+> 🎓 **Note du formateur** : exercice restant — corrige le point #1 (injection SQL) en
+> transformant `ProfileQuery` en procédure stockée paramétrée, et sors le claim `AppKey`
+> du code vers la configuration. C'est désormais la correction à plus fort impact.
 
 ---
 
@@ -422,6 +494,7 @@ du mapping de claims — à observer en direct sur [jwt.io](https://jwt.io/).
 ### Authentification & autorisation
 - [Authentification JWT Bearer — Microsoft Learn](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/configure-jwt-bearer-authentication?view=aspnetcore-10.0)
 - [Autorisation par rôles](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/roles?view=aspnetcore-10.0)
+- [Autorisation par policies](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies?view=aspnetcore-10.0)
 - [Introduction à l'autorisation dans ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/introduction?view=aspnetcore-10.0)
 - [Décoder/inspecter un JWT — jwt.io](https://jwt.io/)
 - [RFC 7519 — JSON Web Token](https://datatracker.ietf.org/doc/html/rfc7519)
@@ -440,6 +513,11 @@ du mapping de claims — à observer en direct sur [jwt.io](https://jwt.io/).
 - [Support OpenAPI intégré dans ASP.NET Core (.NET 10)](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-10.0)
 - [Scalar pour ASP.NET Core — guide d'intégration (GitHub)](https://github.com/scalar/scalar/blob/main/documentation/integrations/aspnetcore/integration.md)
 - [Scalar — site officiel](https://scalar.com/)
+
+### Journalisation (logging)
+- [Serilog — documentation officielle](https://serilog.net/)
+- [Serilog.AspNetCore (GitHub)](https://github.com/serilog/serilog-aspnetcore)
+- [Journalisation dans .NET / ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/logging/?view=aspnetcore-10.0)
 
 ### Accès aux données & architecture
 - [Procédures stockées SQL Server](https://learn.microsoft.com/en-us/sql/relational-databases/stored-procedures/stored-procedures-database-engine)
